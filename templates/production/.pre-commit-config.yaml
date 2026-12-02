@@ -1,0 +1,43 @@
+# Only local hooks: tool versions come from uv.lock (no extra repos to download).
+# `--frozen` keeps uv from rewriting uv.lock during a commit.
+# `gitleaks` and `pip-audit` are system binaries (not in uv.lock); a missing binary fails the commit
+# (fail-closed). `pip-audit` runs only when `uv.lock` is staged and checks runtime dependencies.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --frozen ruff check
+        language: unsupported
+        types: [python]
+      - id: ruff-format
+        name: ruff format --check
+        entry: uv run --frozen ruff format --check
+        language: unsupported
+        types: [python]
+      - id: gitleaks
+        name: gitleaks (secrets in staged changes)
+        entry: gitleaks git --staged --redact --no-banner
+        language: unsupported
+        pass_filenames: false
+        always_run: true
+      - id: pip-audit
+        name: pip-audit (known vulnerabilities in uv.lock)
+        entry: >-
+          sh -c 'f=$(mktemp) && uv export --frozen --no-dev --no-emit-project --no-hashes -q -o "$f"
+          && pip-audit -r "$f" --no-deps --disable-pip --progress-spinner off; s=$?; rm -f "$f"; exit $s'
+        language: unsupported
+        files: ^uv\.lock$
+        pass_filenames: false
+      - id: pyright
+        name: pyright
+        entry: uv run --frozen pyright
+        language: unsupported
+        pass_filenames: false
+        always_run: true
+      - id: pytest-cov
+        name: pytest (fast tests, coverage >= 80%)
+        entry: uv run --frozen pytest -m "not slow" --cov
+        language: unsupported
+        pass_filenames: false
+        always_run: true

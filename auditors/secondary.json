@@ -1,0 +1,14 @@
+{
+  "kind": "command",
+  "external": true,
+  "script": "scripts/audit_openai.py",
+  "provider": "openai",
+  "model": "gpt-6.2-sol",
+  "effort": "high",
+  "max_output_tokens": 40000,
+  "timeout_s": 900,
+  "key_file": "~/.config/ai-os/openai.key",
+  "price_per_mtok": {"input": 2.0, "cached_input": 0.1, "output": 10.0},
+  "long_context_tokens": 272000,
+  "long_context_multipliers": {"input": 2.0, "output": 1.5}
+}

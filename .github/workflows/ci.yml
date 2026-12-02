@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Lint (ruff)
+        run: >-
+          uv run --no-project --with ruff ruff check .
+          --extend-exclude "templates/*/src" --extend-exclude "templates/*/tests"
+      - name: Fast tests (acceptance tests need codegraph and pre-commit, run them with --run-slow)
+        run: uv run --no-project --with pytest --with ruff python -m pytest -q tests
+      - name: Mutation trial (each safety control disabled in turn must turn its tests red)
+        run: uv run --no-project --with pytest --with ruff python scripts/mutation_trial.py

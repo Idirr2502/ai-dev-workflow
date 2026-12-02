@@ -1,0 +1,2 @@
+# ai-os repo: same line length as the production template (templates/*/pyproject.toml override this).
+line-length = 100

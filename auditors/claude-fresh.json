@@ -1,0 +1,7 @@
+{
+  "kind": "agent",
+  "external": false,
+  "model": "opus",
+  "effort": "high",
+  "prompt": "auditors/claude-fresh.md"
+}
