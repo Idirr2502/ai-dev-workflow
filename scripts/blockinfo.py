@@ -61,23 +61,33 @@ def _audience(body: str) -> str | None:
     return value or None
 
 
-def _block_bodies(text: str) -> list[str]:
-    """The indented bodies of every `ai-os:` block, so an example elsewhere is never read."""
-    lines, bodies, index = text.splitlines(), [], 0
+def block_spans(lines: list[str]) -> list[tuple[int, int]]:
+    """`[start, end)` line ranges of the indented body of every `ai-os:` block."""
+    spans, index = [], 0
     while index < len(lines):
         header = lines[index]
         if not re.match(r"^[ \t]*ai-os:[ \t]*$", header):
             index += 1
             continue
         indent = len(header) - len(header.lstrip())
-        body, index = [], index + 1
+        start = index = index + 1
         while index < len(lines) and (
             not lines[index].strip() or len(lines[index]) - len(lines[index].lstrip()) > indent
         ):
-            body.append(lines[index])
             index += 1
-        bodies.append("\n".join(body))
-    return bodies
+        spans.append((start, index))
+    return spans
+
+
+def declares(body: str) -> bool:
+    """A block body counts as a declaration when it has both `tryb` and `prywatnosc`."""
+    return bool(_field(body, "tryb") and _field(body, "prywatnosc"))
+
+
+def _block_bodies(text: str) -> list[str]:
+    """The indented bodies of every `ai-os:` block, so an example elsewhere is never read."""
+    lines = text.splitlines()
+    return ["\n".join(lines[start:end]) for start, end in block_spans(lines)]
 
 
 def read_block(project: Path) -> BlockInfo | None:

@@ -3,13 +3,14 @@
 
     audit.py plan   [--project-dir DIR] [--scope auto|diff|full] [--with|--without secondary]
                     [--allow-long]
-    audit.py bundle [--project-dir DIR] [--scope auto|diff|full] [--with secondary] --out FILE
+    audit.py bundle [--project-dir DIR] [--scope auto|diff|full] [--with secondary]
+                    [--allow-long] --out FILE
 
 `plan` prints JSON: project, mode, privacy, the auditors that may run (each with its own scope
 and base commit: coverage is per auditor), warnings, report path and, when an external auditor is
 selected, the size of its bundle.
-`bundle` writes the external-safe bundle (same gate as `plan`). Exit codes: 0 ok, 2 refused or
-not an ai-os project, 3 the bundle still holds an e-mail or secret.
+`bundle` writes the external-safe bundle (same gate and size guard as `plan`). Exit codes:
+0 ok, 2 refused or not an ai-os project, 3 the bundle still holds an e-mail or secret.
 """
 
 from __future__ import annotations
@@ -220,25 +221,41 @@ def plan(ctx: Context, request: PlanRequest) -> dict:
             "omitted": len(bundle.skipped),
             "tokens_estimate": bundle.tokens,
         }
-        if bundle.tokens > LONG_GUARD_TOKENS and not request.allow_long:
-            raise AuditRefusedError(
-                f"bundle ≈ {bundle.tokens} tokens > {LONG_GUARD_TOKENS}: above 272k tokens "
-                "OpenAI bills 2× input and 1.5× output; use --scope diff or --allow-long"
-            )
+        check_size(bundle.tokens, allow_long=request.allow_long)
         if external["scope"] == "diff" and not bundle.files:
             result["warnings"].append(f"no changes since the last `{external['name']}` audit")
     return result
 
 
-def write_bundle(ctx: Context, scope: str, out: Path, *, with_secondary: bool = False) -> Bundle:
-    """Write the external-safe bundle to a 0600 file after the same gate as `plan`."""
-    selection = select(ctx.root, ctx.target, with_secondary=with_secondary)  # as in `plan`
+def check_size(tokens: int, *, allow_long: bool) -> None:
+    """The long-context guard; `plan`, `bundle` and the sender all apply it."""
+    if tokens > LONG_GUARD_TOKENS and not allow_long:
+        raise AuditRefusedError(
+            f"bundle ≈ {tokens} tokens > {LONG_GUARD_TOKENS}: above 272k tokens "
+            "OpenAI bills 2× input and 1.5× output; use --scope diff or --allow-long"
+        )
+
+
+@dataclass(frozen=True)
+class BundleRequest:
+    """Options of `bundle`: scope, `--with secondary`, `--allow-long`."""
+
+    scope: str = "auto"
+    with_secondary: bool = False
+    allow_long: bool = False
+
+
+def write_bundle(ctx: Context, out: Path, request: BundleRequest) -> Bundle:
+    """Write the external-safe bundle to a 0600 file after the same gate and size guard as
+    `plan`; a refused bundle writes nothing."""
+    selection = select(ctx.root, ctx.target, with_secondary=request.with_secondary)
     external = next((spec for spec in selection.auditors if spec.external), None)
     if external is None:
         raise AuditRefusedError("no external auditor selected; a bundle is not needed")
     base = last_audited_commit(ctx.root, ctx.name, external.name)
-    scope, base = resolve_scope(ctx.repo, scope, base, external.name)
+    scope, base = resolve_scope(ctx.repo, request.scope, base, external.name)
     bundle = external_bundle(ctx, scope, base)
+    check_size(bundle.tokens, allow_long=request.allow_long)
     out.parent.mkdir(parents=True, exist_ok=True)
     descriptor = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     os.fchmod(descriptor, 0o600)  # an existing file keeps its mode through O_CREAT
@@ -258,7 +275,8 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("plan", "bundle"):
         sub.choices[name].add_argument("--with", dest="with_role", choices=["secondary"])
     sub.choices["plan"].add_argument("--without", dest="without_role", choices=["secondary"])
-    sub.choices["plan"].add_argument("--allow-long", action="store_true")
+    for name in ("plan", "bundle"):
+        sub.choices[name].add_argument("--allow-long", action="store_true")
     sub.choices["bundle"].add_argument("--out", type=Path, required=True)
     return parser
 
@@ -282,9 +300,8 @@ def main(
             )
             print(json.dumps(plan(ctx, request), indent=2, ensure_ascii=False))
         else:
-            bundle = write_bundle(
-                ctx, args.scope, args.out, with_secondary=args.with_role == "secondary"
-            )
+            request = BundleRequest(args.scope, args.with_role == "secondary", args.allow_long)
+            bundle = write_bundle(ctx, args.out, request)
             print(f"{args.out}: {len(bundle.files)} files, ≈ {bundle.tokens} tokens")
     except (AuditRefusedError, RuntimeError) as error:
         print(f"audit: refused: {error}", file=sys.stderr)

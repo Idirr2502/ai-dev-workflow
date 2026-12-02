@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """External auditor `secondary` on the OpenAI Responses API.
 
-    audit_openai.py --project-dir DIR [--effort low|medium|high] [--with secondary] < bundle.txt
+    audit_openai.py --project-dir DIR [--effort low|medium|high] [--with secondary]
+                    [--allow-long] < bundle.txt
 
 Contract (auditors/README.md): bundle on stdin, markdown report on stdout, usage on stderr.
 Exit: 0 ok, 2 refused/misconfigured, 3 bundle failed re-check, 4 incomplete, 5 API/network.
 
 Defence in depth: this script does not trust its caller. Before any request it re-runs the
 policy gate, re-scans the bundle, refuses excluded paths and names of other `praca` projects,
-and refuses a key file readable by others. The key is read here and never printed; every error
-text passes through `redact`. Requests use `store: false` (no stored application state).
+refuses a bundle built for another project or commit, and refuses a key file readable by
+others. The key is read here and never printed; every error text passes through `redact`.
+Requests use `store: false` (no stored application state).
 """
 
 from __future__ import annotations
@@ -23,8 +25,8 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from audit import Context, load_context
-from audit_bundle import PRACA_LINE, is_excluded, praca_projects
+from audit import Context, check_size, head_commit, load_context
+from audit_bundle import PRACA_LINE, estimate_tokens, is_excluded, praca_projects
 from audit_policy import SECONDARY, AuditorSpec, AuditRefusedError, select
 from blockinfo import lens
 from privacy_scan import load_private_terms, scan_text
@@ -34,6 +36,7 @@ API_URL = "https://api.openai.com/v1/responses"
 EFFORTS = ("low", "medium", "high")
 FILE_MARKER = re.compile(r"^=== FILE: (.+) ===$", re.MULTILINE)
 DIFF_HEADER = re.compile(r"^diff --git a/(.+) b/\1$")
+ORIGIN = re.compile(r"\A\s*=== BUNDLE: project (\S+) at (\S+); ")
 
 
 class ExitError(Exception):
@@ -79,6 +82,22 @@ def _diff_paths(text: str) -> set[str]:
                 raise ExitError(3, "diff header cannot be verified; nothing was sent")
             paths.add(header.group(1))
     return paths
+
+
+def check_origin(ctx: Context, text: str) -> None:
+    """The bundle must name this project and its current HEAD (`audit.py bundle` writes both):
+    a bundle of another repo, or one left over from an older commit, is not sent."""
+    origin = ORIGIN.match(text)
+    if origin is None:
+        raise ExitError(3, "bundle has no origin line; rebuild it with `audit.py bundle`")
+    wanted = (ctx.name, head_commit(ctx.repo) or "none")
+    if origin.groups() != wanted:
+        name, head = origin.groups()
+        raise ExitError(
+            3,
+            f"bundle was built for {name} at {head[:12]}, not for {wanted[0]} at "
+            f"{wanted[1][:12]}; rebuild it, nothing was sent",
+        )
 
 
 def check_bundle(root: Path, ctx: Context, text: str) -> None:
@@ -206,18 +225,33 @@ def usage_line(answer: Answer, config: dict) -> str:
     )
 
 
+@dataclass(frozen=True)
+class SendOptions:
+    """The command-line switches of the sender."""
+
+    effort: str | None = None
+    with_secondary: bool = False
+    allow_long: bool = False
+
+
 def run(
-    root: Path, project_dir: Path, effort: str | None, bundle: str, *, with_secondary: bool = False
+    root: Path, project_dir: Path, bundle: str, options: SendOptions | None = None
 ) -> tuple[str, str, int]:
     """(report, stderr line, exit code). Everything that can refuse happens before the request."""
-    ctx, spec = gate(root, project_dir, with_secondary=with_secondary)
+    options = options or SendOptions()
+    ctx, spec = gate(root, project_dir, with_secondary=options.with_secondary)
     check_bundle(root, ctx, bundle)
+    check_origin(ctx, bundle)
+    try:
+        check_size(estimate_tokens(bundle), allow_long=options.allow_long)
+    except AuditRefusedError as error:
+        raise ExitError(2, f"{error}; nothing was sent") from error
     try:
         rubric = (root / "auditors" / "rubric.md").read_text()
     except OSError as error:
         raise ExitError(2, "auditors/rubric.md is missing; nothing was sent") from error
     key = read_key(spec)
-    chosen = effort or spec.config.get("effort", "high")
+    chosen = options.effort or spec.config.get("effort", "high")
     if chosen not in EFFORTS:
         raise ExitError(2, f"effort `{chosen}` is not one of {EFFORTS}")
     # The free-text `odbiorcy` stays local: it may name people or an employer.
@@ -248,14 +282,12 @@ def main(argv: list[str] | None = None, root: Path | None = None) -> int:
     parser.add_argument("--project-dir", type=Path, required=True)
     parser.add_argument("--effort", choices=EFFORTS)
     parser.add_argument("--with", dest="with_role", choices=["secondary"])
+    parser.add_argument("--allow-long", action="store_true")
     args = parser.parse_args(argv)
     try:
+        options = SendOptions(args.effort, args.with_role == "secondary", args.allow_long)
         report, line, code = run(
-            root or ai_os_root(),
-            args.project_dir.resolve(),
-            args.effort,
-            sys.stdin.read(),
-            with_secondary=args.with_role == "secondary",
+            root or ai_os_root(), args.project_dir.resolve(), sys.stdin.read(), options
         )
     except ExitError as error:
         print(f"audit_openai: {error}", file=sys.stderr)

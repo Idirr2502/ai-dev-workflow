@@ -2,10 +2,12 @@
 """SessionStart hook: rebuild a missing codegraph index in a production project that enabled it.
 
 Reads `tryb:` from the `ai-os:` block in CLAUDE.md or CLAUDE.local.md (work projects keep it
-in the local file). Only `tryb: produkcja` with an `.mcp.json` (the opt-in marker) triggers
-`codegraph init`. Every outcome that the user or the model should know about (missing binary,
-failed or slow init, fresh index) is returned as additionalContext; a healthy project with an
-index prints nothing.
+in the local file), with the same rules as ai-os `scripts/blockinfo.py` (a contract test keeps
+the two in step): only lines inside a block count, and blocks that disagree mean no mode.
+Only `tryb: produkcja` with an `.mcp.json` (the opt-in marker) triggers `codegraph init`.
+Every outcome that the user or the model should know about (missing binary, failed or slow
+init, fresh index) is returned as additionalContext; a healthy project with an index prints
+nothing.
 """
 
 from __future__ import annotations
@@ -21,18 +23,46 @@ from hook_common import additional_context, project_dir
 
 INIT_TIMEOUT_S = 90
 MODE_FILES = ("CLAUDE.md", "CLAUDE.local.md")
-MODE_PATTERN = re.compile(r"^[ \t]*tryb:[ \t]*(\S+)", re.MULTILINE)
+HEADER = re.compile(r"^[ \t]*ai-os:[ \t]*$")
+COMMENT = re.compile(r"\s+#.*$")
+
+
+def _value(body: str, name: str, rest: str = r"(\S+)") -> str | None:
+    match = re.search(rf"^[ \t]*{name}:[ \t]*{rest}", body, re.MULTILINE)
+    return match.group(1) if match else None
+
+
+def _bodies(text: str) -> list[str]:
+    """The indented bodies of every `ai-os:` block."""
+    lines, bodies, index = text.splitlines(), [], 0
+    while index < len(lines):
+        if not HEADER.match(lines[index]):
+            index += 1
+            continue
+        indent = len(lines[index]) - len(lines[index].lstrip())
+        start = index = index + 1
+        while index < len(lines) and (
+            not lines[index].strip() or len(lines[index]) - len(lines[index].lstrip()) > indent
+        ):
+            index += 1
+        bodies.append("\n".join(lines[start:index]))
+    return bodies
 
 
 def read_mode(project: Path) -> str | None:
-    """Return the `tryb:` value from the first project file that has one."""
+    """The declared `tryb:`, or None when no block declares it or the blocks disagree."""
+    declared = set()
     for name in MODE_FILES:
         path = project / name
-        if path.is_file():
-            match = MODE_PATTERN.search(path.read_text(errors="replace"))
-            if match:
-                return match.group(1)
-    return None
+        if not path.is_file():
+            continue
+        for body in _bodies(path.read_text(errors="replace")):
+            mode, privacy = _value(body, "tryb"), _value(body, "prywatnosc")
+            if mode and privacy:
+                audience = _value(body, "odbiorcy", r"(.*)$") or ""
+                audience = COMMENT.sub("", audience).strip().strip("\"'").strip()
+                declared.add((mode, privacy, audience or None))
+    return next(iter(declared))[0] if len(declared) == 1 else None
 
 
 def init_index(project: Path, binary: str) -> str:

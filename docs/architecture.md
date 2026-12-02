@@ -104,9 +104,9 @@ flowchart TD
 ```
 
 - **Roles, not models.** Projects name `claude-fresh` and `secondary`; `auditors/<role>.json` maps a role to a model, a script and prices. Swapping the second family means one new script that follows the contract in `auditors/README.md`.
-- **Defence in depth.** The external script trusts nothing from its caller: it re-runs the approval gate, requires the bundle header, re-scans for secrets and e-mails, refuses excluded paths, work-note lines and names of other work projects. Exit codes separate "refused, nothing sent" from API errors.
+- **Defence in depth.** The external script trusts nothing from its caller: it re-runs the approval gate, requires the bundle header and checks that it names this project and its current commit (a bundle of another repo or an older commit is refused), re-scans for secrets and e-mails, refuses excluded paths, work-note lines and names of other work projects. Exit codes separate "refused, nothing sent" from API errors.
 - **Scope per auditor.** Each auditor's report records the commit it saw, so a diff audit covers exactly what that auditor has not seen yet.
-- **Cost guard.** `audit.py plan` estimates the bundle size; above the long-context threshold (where pricing doubles) it refuses unless given `--scope diff` or an explicit `--allow-long`. The guard lives in the planning step only: `bundle` and the sender do not repeat it.
+- **Cost guard.** `audit.py plan` estimates the bundle size; above the long-context threshold (where pricing doubles) it refuses unless given `--scope diff` or an explicit `--allow-long`. `bundle` and the sender apply the same guard (both take `--allow-long`), so a bundle built or piped in by hand cannot skip it. A deleted file enters a diff bundle as a header only, not as its old text.
 - **Why two families.** In two audits of this system, 13 of 25 unique findings came only from the second family.
 
 ## Memory and learning

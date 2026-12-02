@@ -67,7 +67,7 @@ A longer walk-through is in [`docs/architecture.md`](docs/architecture.md).
 
 ## Results so far
 
-- **361 automated tests, 96% coverage** of the published modules (349 fast tests plus 12 acceptance tests that drive real `uv`, `pre-commit` and `codegraph`). CI runs ruff, the fast suite and the mutation trial on every push.
+- **381 automated tests, 96% coverage** of the published modules (369 fast tests plus 12 acceptance tests that drive real `uv`, `pre-commit` and `codegraph`). CI runs ruff, the fast suite and the mutation trial on every push.
 - **Two cross-family audits of this system: 25 unique findings, all fixed** (the reports are private; the numbers come from their summaries). 13 of them were found *only* by the OpenAI auditor, 7 only by the Claude auditor, 5 by both. That gap is the reason for the second model family. The second audit cost $0.14 in API fees.
 - **A real audit of another product, as an example:** [`examples/sample-audit.md`](examples/sample-audit.md). 23 verified findings, only 3 found by both auditors, $0.29 for the OpenAI auditor, and three fixed findings described from scenario to the test that failed first.
 - **Mutation trial of the safety controls, in CI.** [`scripts/mutation_trial.py`](scripts/mutation_trial.py) disables 14 controls one at a time (privacy scan, auditor gate, bundle exclusions, the external auditor's re-checks, git guard, stop hook, subagent budget) and requires each control's tests to turn red: **14/14 killed**, about 10 seconds, on every push. The first manual round found one control without a guarding test; the test was added.
@@ -148,7 +148,7 @@ Zdanie „proszę tego nie robić” w prompcie zmniejsza te problemy, ale ich n
 
 ### Wyniki
 
-- **361 testów automatycznych, pokrycie 96%** publikowanych modułów (349 szybkich i 12 akceptacyjnych na prawdziwych narzędziach). CI uruchamia ruff, szybkie testy i próbę mutacyjną przy każdym pushu.
+- **381 testów automatycznych, pokrycie 96%** publikowanych modułów (369 szybkich i 12 akceptacyjnych na prawdziwych narzędziach). CI uruchamia ruff, szybkie testy i próbę mutacyjną przy każdym pushu.
 - **Dwa audyty tego systemu dwiema rodzinami modeli: 25 unikalnych uwag, wszystkie poprawione** (raporty są prywatne, liczby pochodzą z ich podsumowań). 13 znalazł *tylko* audytor OpenAI, 7 tylko Claude, 5 obaj. Drugi audyt kosztował 0,14 USD.
 - **Przykład prawdziwego audytu innego produktu:** [`examples/sample-audit.md`](examples/sample-audit.md) (po angielsku): 23 zweryfikowane uwagi, tylko 3 znalezione przez obu audytorów, 0,29 USD za audytora OpenAI i trzy poprawione uwagi opisane od scenariusza do testu, który najpierw padał.
 - **Próba mutacyjna kontroli bezpieczeństwa, w CI:** `scripts/mutation_trial.py` wyłącza po kolei 14 kontroli i wymaga, żeby ich testy zrobiły się czerwone: **14/14**, ok. 10 sekund przy każdym pushu. Pierwsza ręczna runda znalazła jedną kontrolę bez testu; test dopisany.

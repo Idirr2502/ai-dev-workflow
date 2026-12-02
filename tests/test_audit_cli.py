@@ -4,6 +4,7 @@ import datetime
 import json
 
 import audit
+import audit_bundle
 import pytest
 from auditworld import make_aios, make_project
 from gitutil import git, make_repo, write
@@ -198,6 +199,8 @@ def test_bundle_command_writes_a_private_file_and_uses_the_same_gate(aios, tmp_p
         audit.main(["bundle", "--project-dir", str(repo), "--out", str(out_file)], root=aios) == 0
     )
     assert "=== FILE: src/a.py ===" in out_file.read_text()
+    head = git(repo, "rev-parse", "HEAD").strip()
+    assert out_file.read_text().startswith(f"=== BUNDLE: project demo at {head}; ")
     assert out_file.stat().st_mode & 0o777 == 0o600
     work = make_project(tmp_path, "job", privacy="praca")
     refused = audit.main(["bundle", "--project-dir", str(work), "--out", str(out_file)], root=aios)
@@ -238,6 +241,7 @@ def test_bundle_file_is_private_before_any_data_is_written(aios, tmp_path, capsy
         return type(bundle)(bundle.text + "\ud800", bundle.files, bundle.skipped)
 
     monkeypatch.setattr(audit, "external_bundle", unwritable)
+    monkeypatch.setattr(audit_bundle, "estimate_tokens", lambda _: 0)  # it would encode first
     out_file = tmp_path / "b.txt"
     out_file.write_text("old")
     out_file.chmod(0o644)
@@ -255,3 +259,13 @@ def test_plan_warns_when_the_bundle_reads_uncommitted_changes(aios, tmp_path, ca
     write(repo, {"src/a.py": "x = 2\n"})
     _, dirty, _ = plan(aios, repo, capsys)
     assert any("uncommitted" in w for w in dirty["warnings"])
+
+
+def test_bundle_command_has_the_same_size_guard_as_plan(aios, tmp_path, capsys, monkeypatch):
+    """The guard must not live only in `plan` (audit 2026-12-02 #8)."""
+    monkeypatch.setattr(audit, "LONG_GUARD_TOKENS", 10)
+    repo, out_file = make_project(tmp_path), tmp_path / "bundle.txt"
+    args = ["bundle", "--project-dir", str(repo), "--out", str(out_file)]
+    assert audit.main(args, root=aios) == 2
+    assert "272" in capsys.readouterr().err and not out_file.exists()
+    assert audit.main([*args, "--allow-long"], root=aios) == 0

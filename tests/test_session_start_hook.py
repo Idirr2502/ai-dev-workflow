@@ -119,3 +119,28 @@ def test_slow_init_times_out(project, bin_dir, monkeypatch, capsys):
 def test_empty_tryb_does_not_borrow_the_next_line(project):
     (project / "CLAUDE.md").write_text("ai-os:\n  tryb:\n  prywatnosc: produkcja\n")
     assert session_start.read_mode(project) is None
+
+
+BLOCK = "ai-os:\n  tryb: {mode}\n  prywatnosc: {privacy}\n"
+LAYOUTS = {
+    "example line above the block": "note:\n  tryb: produkcja\n\n" + BLOCK,
+    "two disagreeing blocks": BLOCK + "\n" + BLOCK.replace("{mode}", "produkcja"),
+    "blocks differing in audience": BLOCK + "\n" + BLOCK + "  odbiorcy: zespol  # note\n",
+    "block without privacy": "ai-os:\n  tryb: produkcja\n",
+    "nested block with a comment": "x:\n  ai-os:\n    tryb: {mode}  # c\n    prywatnosc: {privacy}\n",
+    "plain block": BLOCK,
+}
+
+
+@pytest.mark.parametrize("layout", sorted(LAYOUTS))
+@pytest.mark.parametrize("local", ["", "ai-os:\n  tryb: produkcja\n  prywatnosc: praca\n"])
+def test_read_mode_agrees_with_blockinfo(project, layout, local):
+    """Contract: the template hook reads the same declaration as scripts/blockinfo.py."""
+    import blockinfo
+
+    text = LAYOUTS[layout].format(mode="prototyp", privacy="prywatny")
+    (project / "CLAUDE.md").write_text(text)
+    if local:
+        (project / "CLAUDE.local.md").write_text(local)
+    info = blockinfo.read_block(project)
+    assert session_start.read_mode(project) == (info.mode if info else None)

@@ -5,6 +5,7 @@ Every template file falls in one of four classes:
 - append-idempotent: `.gitignore` / `.git/info/exclude` lines;
 - propose: when the file exists and differs, `<file>.ai-os-proposed` is written next to it
   (`pyproject.toml` gets only the `[tool.*]` snippet, `settings.json` a merged JSON);
+  an existing proposal with other content (a merge in progress) is kept, never overwritten;
 - block edit: `tryb: prototyp` -> `produkcja` plus the standards import, only with
   `--update-block` (the caller shows the diff and waits for the user's OK first).
 `--dry-run` writes nothing and prints the plan. Codegraph is opt-in (`--codegraph tak`).
@@ -19,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import codegraph_opt
-from blockinfo import BlockInfo, format_auditors, read_block
+from blockinfo import BLOCK_FILES, BlockInfo, block_spans, declares, format_auditors, read_block
 from scaffold_common import (
     NO_ATTRIBUTION,
     PROPOSED_PATTERN,
@@ -37,11 +38,13 @@ PROPOSED = ".ai-os-proposed"
 STANDARDS_IMPORT = "@~/ai-os/standards/production.md"
 SNIPPET_START = "[tool.pytest.ini_options]"
 MAX_DIFF_LINES = 40
+TRYB_LINE = re.compile(r"^([ \t]*tryb:[ \t]*)\S+", re.MULTILINE)
+AUDITORS_LINE = re.compile(r"^([ \t]*audytorzy:).*$", re.MULTILINE)
 
 
 @dataclass
 class Action:
-    kind: str  # create | propose | append | block
+    kind: str  # create | propose | keep | append | block
     path: Path  # relative to the project
     content: str = ""
     diff: str = ""
@@ -166,24 +169,59 @@ def attribution_action(project: Path, info: BlockInfo) -> Action | None:
     )
 
 
-def block_action(info: BlockInfo, profile: str = "home") -> Action:
-    old = info.file.read_text()
-    new = re.sub(r"^(\s*tryb:\s*)\S+", r"\1produkcja", old, count=1, flags=re.MULTILINE)
-    new = re.sub(
-        r"^(\s*audytorzy:).*$",
-        lambda m: f"{m.group(1)} {format_auditors('produkcja', info.privacy, profile)}",
-        new,
-        count=1,
-        flags=re.MULTILINE,
-    )
-    if STANDARDS_IMPORT not in new:
-        new = new.rstrip("\n") + f"\n\n{STANDARDS_IMPORT}\n"
-    name = info.file.name
-    return Action("block", Path(name), new, unified_diff(old, new, name))
+def _switch_blocks(text: str, auditors: str) -> str:
+    """Set `tryb: produkcja` and the auditors inside every declaring block, nowhere else."""
+    lines = text.splitlines(keepends=True)
+    for start, end in block_spans([line.rstrip("\r\n") for line in lines]):
+        body = "".join(lines[start:end])
+        if not declares(body):
+            continue
+        body = TRYB_LINE.sub(r"\1produkcja", body, count=1)
+        body = AUDITORS_LINE.sub(lambda m: f"{m.group(1)} {auditors}", body, count=1)
+        lines[start:end] = body.splitlines(keepends=True)
+    return "".join(lines)
+
+
+def block_actions(project: Path, info: BlockInfo, profile: str = "home") -> list[Action]:
+    """One edit per block file that declares; the standards import goes to `info.file` only.
+
+    Every agreeing block changes together, so the declaration never splits into two.
+    """
+    auditors = format_auditors("produkcja", info.privacy, profile)
+    actions = []
+    for name in BLOCK_FILES:
+        path = project / name
+        if not path.is_file():
+            continue
+        old = path.read_text()
+        new = _switch_blocks(old, auditors)
+        if path == info.file and STANDARDS_IMPORT not in new:
+            new = new.rstrip("\n") + f"\n\n{STANDARDS_IMPORT}\n"
+        if new != old:
+            actions.append(Action("block", Path(name), new, unified_diff(old, new, name)))
+    return actions
+
+
+def keep_edited_proposal(project: Path, action: Action) -> Action:
+    """A proposal that already exists with other content may hold the user's half-done merge:
+    it is kept, and the report says how to regenerate it."""
+    if action.kind != "propose":
+        return action
+    existing = project / action.path.with_name(action.path.name + PROPOSED)
+    if existing.is_file() and existing.read_text() != action.content:
+        return Action("keep", action.path)
+    return action
 
 
 def plan_set_mode(project: Path, refresh: bool, profile: str = "home") -> list[Action]:
     """The ordered action list; the block edit is always last, so a failure never half-migrates."""
+    return [
+        keep_edited_proposal(project, action)
+        for action in _planned_actions(project, refresh, profile)
+    ]
+
+
+def _planned_actions(project: Path, refresh: bool, profile: str) -> list[Action]:
     info = read_block(project)
     if info is None:
         raise ScaffoldError(
@@ -208,7 +246,7 @@ def plan_set_mode(project: Path, refresh: bool, profile: str = "home") -> list[A
         *actions,
         pyproject_action(project, template),
         *filter(None, optional),
-        block_action(info, profile),
+        *block_actions(project, info, profile),
     ]
 
 
@@ -216,6 +254,8 @@ def describe(action: Action, update_block: bool) -> str:
     verbs = {
         "create": "will create",
         "propose": f"will write a proposal next to the existing file ({PROPOSED})",
+        "keep": f"its {PROPOSED} differs from a fresh one (edited by hand?) and is left as "
+        "it is; delete it to regenerate",
         "append": "will append lines: " + ", ".join(action.lines),
         "block": "will change the block tryb→produkcja (mode→production)"
         + ("" if update_block else " (only with --update-block)"),

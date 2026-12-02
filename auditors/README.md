@@ -25,8 +25,9 @@ report on stdout) · `5` API or network error, or an empty/refused answer.
 
 An external script must **re-check everything itself**, independent of its caller: run
 `audit_policy.select(...)` with the caller's `--with secondary` (the approval file alone is not
-consent), require the `=== BUNDLE:` header, re-scan the bundle, refuse excluded paths, work-note
-lines and names of other `praca` projects. `scripts/audit_openai.py` is the reference.
+consent), require the `=== BUNDLE: project <name> at <HEAD>;` header and check that it names
+this project and its current commit, apply the long-context size guard (`--allow-long`),
+re-scan the bundle, refuse excluded paths, work-note lines and names of other `praca` projects. `scripts/audit_openai.py` is the reference.
 
 ## Rules that never change
 - `praca` projects (and any project on a `work` machine) see an external auditor only if the

@@ -60,7 +60,12 @@ class Bundle:
 
     @property
     def tokens(self) -> int:
-        return int(len(self.text.encode()) / CHARS_PER_TOKEN)
+        return estimate_tokens(self.text)
+
+
+def estimate_tokens(text: str) -> int:
+    """Rough input-token count of a text (bytes / 3.5), the unit of the size guard."""
+    return int(len(text.encode()) / CHARS_PER_TOKEN)
 
 
 def has_praca_frontmatter(text: str) -> bool:
@@ -159,6 +164,15 @@ def _base_text(source: Source, relative: str) -> str | None:
     return run.stdout.decode(errors="replace") if run.returncode == 0 else None
 
 
+def _head(repo: Path) -> str:
+    """HEAD of the bundled repo: with the project name it tells the sender where a bundle came
+    from, so a bundle of another repo or an older commit is not sent by mistake."""
+    try:
+        return git(repo, "rev-parse", "HEAD").strip()
+    except RuntimeError:
+        return "none"
+
+
 def build(source: Source) -> Bundle:
     """Build the filtered, scrubbed, scanned bundle (full or diff); a leak aborts it."""
     scrub = praca_projects(source.root) - {source.own_name}
@@ -191,7 +205,15 @@ def build(source: Source) -> Bundle:
             parts.append(part)
     if source.base and files:
         patch = git(
-            source.repo, "diff", "-U20", "--no-renames", source.base, "--", *files, literal=True
+            source.repo,
+            "diff",
+            "-U20",
+            "--no-renames",
+            "--irreversible-delete",  # a deleted file costs its header, not its old text
+            source.base,
+            "--",
+            *files,
+            literal=True,
         )
         diff = clean(patch)
         findings += scan_text("diff", diff)
@@ -199,7 +221,8 @@ def build(source: Source) -> Bundle:
     if findings:
         raise BundleLeakError(findings)
     header = (
-        f"=== BUNDLE: {len(files)} file(s); "
+        f"=== BUNDLE: project {source.own_name or '-'} at {_head(source.repo)}; "
+        f"{len(files)} file(s); "
         f"omitted (symlink/binary/large/private): {len(skipped)} ==="
     )
     return Bundle("\n\n".join([header, *parts]) + "\n", files, skipped)

@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import audit_openai
 import pytest
 from auditworld import make_aios, make_project
-from gitutil import write
+from gitutil import git, write
 
 KEY = "sk-test-" + "k" * 40
-HEADER = "=== BUNDLE: 1 file(s); omitted (symlink/binary/large/private): 0 ===\n\n"
+HEADER = "=== BUNDLE: project demo at {head}; 1 file(s); omitted (symlink/binary/large/private): 0 ===\n\n"
 REPORT = "## Findings\n\n### F1 [important] a.py:1 — x\n"
 
 
@@ -56,6 +56,11 @@ def world(tmp_path, monkeypatch):
     return root, sender, key_file
 
 
+def stamp(bundle, repo):
+    """Fill in the origin a real bundle of `repo` carries (project name and HEAD)."""
+    return bundle.replace("{head}", git(repo, "rev-parse", "HEAD").strip())
+
+
 def run(
     world, tmp_path, bundle=HEADER + "=== FILE: src/a.py ===\nx = 1\n", *, extra=False, **project
 ):
@@ -63,7 +68,8 @@ def run(
     repo = tmp_path / "demo"
     if not repo.exists():  # a test may call this several times against one project
         repo = make_project(tmp_path, **project)
-    return audit_openai.run(root, repo, None, bundle, with_secondary=extra)
+    options = audit_openai.SendOptions(with_secondary=extra)
+    return audit_openai.run(root, repo, stamp(bundle, repo), options)
 
 
 def refused(world, tmp_path, code, bundle=HEADER + "=== FILE: src/a.py ===\nx = 1\n", **project):
@@ -99,10 +105,11 @@ def test_preface_carries_the_lens_but_never_the_audience_text(world, tmp_path):
 def test_effort_override_is_validated(world, tmp_path):
     root, sender, _ = world
     repo = make_project(tmp_path)
-    audit_openai.run(root, repo, "medium", HEADER + "=== FILE: a ===\nx\n")
+    bundle = stamp(HEADER + "=== FILE: a ===\nx\n", repo)
+    audit_openai.run(root, repo, bundle, audit_openai.SendOptions("medium"))
     assert sender.calls[0]["body"]["reasoning"] == {"effort": "medium"}
     with pytest.raises(audit_openai.ExitError, match="effort"):
-        audit_openai.run(root, repo, "extreme", HEADER + "=== FILE: a ===\nx\n")
+        audit_openai.run(root, repo, bundle, audit_openai.SendOptions("extreme"))
 
 
 def test_work_project_without_approval_is_refused_before_anything_is_read(world, tmp_path):
@@ -215,7 +222,8 @@ def test_main_prints_report_to_stdout_and_usage_to_stderr_without_the_key(
 ):
     root, _, _ = world
     repo = make_project(tmp_path)
-    monkeypatch.setattr("sys.stdin", io.StringIO(HEADER + "=== FILE: src/a.py ===\nx = 1\n"))
+    bundle = stamp(HEADER + "=== FILE: src/a.py ===\nx = 1\n", repo)
+    monkeypatch.setattr("sys.stdin", io.StringIO(bundle))
     assert audit_openai.main(["--project-dir", str(repo)], root=root) == 0
     out = capsys.readouterr()
     assert out.out.strip() == REPORT.strip() and "usage:" in out.err
@@ -300,3 +308,29 @@ def test_an_http_error_cut_through_the_key_shows_no_part_of_it(monkeypatch):
     with pytest.raises(audit_openai.ExitError) as caught:
         audit_openai.post_json("https://x", KEY, {}, 5)
     assert "sk-test" not in str(caught.value)
+
+
+def test_the_sender_has_its_own_size_guard(world, tmp_path, monkeypatch):
+    """A long bundle piped in by hand costs double; refuse unless allowed (audit #8)."""
+    import audit
+
+    monkeypatch.setattr(audit, "LONG_GUARD_TOKENS", 5)
+    message = refused(world, tmp_path, 2)
+    assert "272" in message
+    root, sender, _ = world
+    bundle = stamp(HEADER + "=== FILE: src/a.py ===\nx = 1\n", tmp_path / "demo")
+    audit_openai.run(root, tmp_path / "demo", bundle, audit_openai.SendOptions(allow_long=True))
+    assert len(sender.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("header", "why"),
+    [
+        ("=== BUNDLE: project other at {head}; 1 file(s); omitted (x): 0 ===\n", "built for"),
+        ("=== BUNDLE: project demo at 0000000; 1 file(s); omitted (x): 0 ===\n", "built for"),
+        ("=== BUNDLE: 1 file(s); omitted (x): 0 ===\n", "no origin"),
+    ],
+)
+def test_a_bundle_of_another_project_or_commit_is_refused(world, tmp_path, header, why):
+    """The sender checks where a bundle came from, not only what it says (audit #13)."""
+    assert why in refused(world, tmp_path, 3, header + "=== FILE: src/a.py ===\nx = 1\n")

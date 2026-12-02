@@ -111,7 +111,8 @@ def test_diff_bundle_has_only_changes_and_still_filters(root, tmp_path):
     result = bundle_of(root, repo, base=base)
     assert set(result.files) == {"edit.py", "added.py", "gone.py"}
     assert f"=== DIFF since {base} ===" in result.text
-    assert "+new" in result.text and "-bye" in result.text
+    assert "+new" in result.text and "deleted file mode" in result.text
+    assert "-bye" not in result.text  # a deleted file costs a header, not its old text (#8)
     assert "same" not in result.text and "A=2" not in result.text
 
 

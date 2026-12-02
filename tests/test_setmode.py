@@ -331,3 +331,38 @@ def test_proposal_files_never_show_up_in_git(aios, work, privacy):  # noqa: F811
     set_mode(project)
     assert (project / ".pre-commit-config.yaml.ai-os-proposed").is_file()
     assert "ai-os-proposed" not in git_status(project)
+
+
+def test_update_block_edits_only_inside_the_block(proto):
+    """A `tryb:` line outside the block (an example above it) must stay as it is (audit #2)."""
+    claude = proto / "CLAUDE.md"
+    example = "Settings example:\n\n    tryb: prototyp\n    audytorzy: [claude-fresh]\n\n"
+    claude.write_text(example + claude.read_text())
+    set_mode(proto, "--update-block")
+    text = claude.read_text()
+    assert text.startswith(example)
+    info = setmode.read_block(proto)
+    assert info is not None and info.mode == "produkcja"
+
+
+def test_update_block_switches_every_agreeing_block(proto):
+    """Two agreeing blocks (CLAUDE.md and CLAUDE.local.md) must not end up disagreeing."""
+    local = proto / "CLAUDE.local.md"
+    local.write_text("ai-os:\n  tryb: prototyp\n  prywatnosc: prywatny\n  audytorzy: [claude-fresh]\n")
+    set_mode(proto, "--update-block")
+    info = setmode.read_block(proto)
+    assert info is not None and info.mode == "produkcja"
+    assert "audytorzy: [claude-fresh, secondary]" in local.read_text()
+    assert "@~/ai-os/standards/production.md" not in local.read_text()  # import once, CLAUDE.md
+
+
+def test_rerun_keeps_a_proposal_edited_by_hand(proto, capsys):
+    """A second set-mode must not overwrite a merged-by-hand `*.ai-os-proposed` (audit #12)."""
+    set_mode(proto)
+    proposal = proto / "pyproject.toml.ai-os-proposed"
+    proposal.write_text("# my half-merged notes\n")
+    capsys.readouterr()
+    code, _ = set_mode(proto)
+    assert code == 0
+    assert proposal.read_text() == "# my half-merged notes\n"
+    assert "keep: pyproject.toml" in capsys.readouterr().out
